@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Solana Narrative Pulse — category rotation & weekly note (CoinGecko)</title>
+<meta name="description" content="Analytics dashboard tracking Solana ecosystem narratives: CoinGecko category rotation, trending, gainers/losers, and an auto-generated weekly market note.">
+<style>
+:root{--bg:#0b0f17;--panel:#121826;--panel2:#0f1420;--line:#22304a;--txt:#e8eefc;--mut:#93a4c4;--acc:#14f195;--acc2:#9945ff;--warn:#ffb020;--bad:#ff5470;--chip:#1a2438}
+*{box-sizing:border-box}body{margin:0;font:15px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#2a1650 0,transparent 60%),radial-gradient(800px 400px at 0 0,#06351f 0,transparent 55%),var(--bg);color:var(--txt)}
+.wrap{max-width:1100px;margin:0 auto;padding:28px 18px 70px}h1{font-size:34px;margin:0}h1 .g{background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:var(--mut);max-width:780px}.card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}button{background:linear-gradient(90deg,var(--acc),#7c5cff);border:0;color:#06130c;font-weight:700;border-radius:10px;padding:11px 18px;cursor:pointer}
+button.ghost{background:var(--chip);color:var(--txt);border:1px solid var(--line);font-weight:600;padding:8px 14px;font-size:13px}button:disabled{opacity:.5}
+input{background:#0a0e18;border:1px solid var(--line);border-radius:10px;color:var(--txt);padding:9px 12px;font-size:13px;flex:0 1 320px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}.stat{background:#0a0e18;border:1px solid var(--line);border-radius:12px;padding:10px 12px}.stat b{display:block;font-size:17px}.stat span{color:var(--mut);font-size:12px;text-transform:uppercase}
+table{width:100%;border-collapse:collapse;font-size:13.5px}td,th{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--mut)}
+.pos{color:var(--acc)}.neg{color:var(--bad)}.mut{color:var(--mut)}.small{font-size:13px}.mono{font-family:ui-monospace,monospace;font-size:12.5px}
+.bar{height:8px;background:#0a0e18;border:1px solid var(--line);border-radius:999px;overflow:hidden;min-width:90px}.bar i{display:block;height:100%}
+pre{white-space:pre-wrap;background:#0a0e18;border:1px solid var(--line);border-radius:12px;padding:14px;font-size:13px;max-height:420px;overflow:auto}
+a{color:var(--acc)}canvas{width:100%;height:160px;display:block}.foot{color:var(--mut);font-size:12.5px;margin-top:26px}.err{color:var(--bad)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}.cols .card{margin:0}
+</style></head><body><div class="wrap">
+<h1>Solana Narrative <span class="g">Pulse</span></h1>
+<p class="sub">An analytics agent for Solana media &amp; research teams. It reads <b>CoinGecko category rotation</b>, trending attention, and Solana-ecosystem gainers/losers live, then drafts a <b>cited weekly market note</b> you can copy as Markdown. Every number is fetched live — nothing hardcoded.</p>
+<div class="card"><div class="row"><button id="go">Refresh pulse</button>
+<input id="cgkey" placeholder="Optional CoinGecko demo API key" autocomplete="off"><button class="ghost" id="save">Save key locally</button>
+<span class="small mut" id="stamp">Not loaded yet.</span></div>
+<p class="small mut">Works without a key (public rate limits). Key stored only in your browser.</p></div>
+<div id="out"></div>
+<p class="foot">Built for Superteam Earn “Long Tail: AI Agents with CoinGecko Data” (Analytics / Data / Media). Data: CoinGecko API v3. Research tool, not financial advice.</p>
+</div><script>
+"use strict";const $=s=>document.querySelector(s),CG="https://api.coingecko.com/api/v3";
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt$=v=>v==null||!isFinite(v)?"—":"$"+Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:2}).format(v);
+const fmtP=v=>v==null||!isFinite(v)?"—":(v>=0?"+":"")+v.toFixed(2)+"%",cls=v=>v>=0?"pos":"neg";
+async function cg(p){const k=localStorage.getItem("snp_key");const r=await fetch(CG+p,{headers:k?{"x-cg-demo-api-key":k}:{}});
+ if(r.status===429)throw new Error("CoinGecko rate limit (429) — wait a minute or add a free demo key.");
+ if(!r.ok)throw new Error("CoinGecko HTTP "+r.status+" on "+p);return r.json();}
+const STABLE=new Set(["usdt","usdc","dai","pyusd","usds","fdusd","tusd"]);
+let note="";
+async function load(){
+ $("#go").disabled=true;$("#out").innerHTML=`<div class="card">Agent reading categories, trending and Solana-ecosystem markets…</div>`;
+ const t0=new Date(),notes=[];
+ try{
+  const [cats,markets,trend,glob]=await Promise.all([
+   cg("/coins/categories?order=market_cap_change_24h_desc"),
+   cg("/coins/markets?vs_currency=usd&category=solana-ecosystem&order=market_cap_desc&per_page=100&page=1&price_change_percentage=24h,7d"),
+   cg("/search/trending").catch(e=>{notes.push("trending: "+e.message);return{coins:[]}}),
+   cg("/global").catch(e=>{notes.push("global: "+e.message);return null})]);
+  const sane=cats.filter(c=>c.market_cap>5e7&&isFinite(c.market_cap_change_24h)&&Math.abs(c.market_cap_change_24h)<80);
+  const hot=[...sane].sort((a,b)=>b.market_cap_change_24h-a.market_cap_change_24h).slice(0,8);
+  const cold=[...sane].sort((a,b)=>a.market_cap_change_24h-b.market_cap_change_24h).slice(0,5);
+  const solCat=cats.find(c=>c.id==="solana-ecosystem"&&c.market_cap)||{market_cap:markets.reduce((a,c)=>a+(c.market_cap||0),0),market_cap_change_24h:null,approx:true};
+  const coins=markets.filter(c=>!STABLE.has(c.symbol)&&c.market_cap>1e6&&c.total_volume>1e4&&isFinite(c.price_change_percentage_24h_in_currency));
+  const gain=[...coins].sort((a,b)=>b.price_change_percentage_24h_in_currency-a.price_change_percentage_24h_in_currency).slice(0,8);
+  const lose=[...coins].sort((a,b)=>a.price_change_percentage_24h_in_currency-b.price_change_percentage_24h_in_currency).slice(0,8);
+  const breadth=coins.length?100*coins.filter(c=>c.price_change_percentage_24h_in_currency>0).length/coins.length:null;
+  const med=a=>{const s=[...a].sort((x,y)=>x-y);return s.length?s[Math.floor(s.length/2)]:null};
+  const med24=med(coins.map(c=>c.price_change_percentage_24h_in_currency)),med7=med(coins.map(c=>c.price_change_percentage_7d_in_currency).filter(isFinite));
+  const vol=coins.reduce((a,c)=>a+(c.total_volume||0),0);
+  const trendSol=(trend.coins||[]).map(c=>c.item);
+  const g=glob&&glob.data;
+  const regime=breadth==null?"unknown":breadth>=60?"risk-on breadth":breadth>=45?"mixed / rotational":"risk-off breadth";
+  note=[`# Solana Narrative Pulse — weekly note`,`_${t0.toISOString()} · live CoinGecko data · not financial advice_`,"",
+   `## Headline`,`Solana ecosystem breadth is **${breadth?.toFixed(0)}% green** across ${coins.length} liquid tokens (median 24h ${fmtP(med24)}, median 7d ${fmtP(med7)}) — a **${regime}** tape. Aggregate 24h volume in the tracked set: ${fmt$(vol)}.`,
+   solCat?`Solana Ecosystem tracked market cap is ${fmt$(solCat.market_cap)}${solCat.approx?" (sum of top-100 category tokens)":` (${fmtP(solCat.market_cap_change_24h)} in 24h)`}.`:"",
+   g?`Global crypto market cap ${fmt$(g.total_market_cap.usd)} (${fmtP(g.market_cap_change_percentage_24h_usd)} 24h), BTC dominance ${g.market_cap_percentage.btc.toFixed(1)}%.`:"",
+   "","## Narrative rotation (category market-cap change, 24h)",
+   ...hot.slice(0,5).map(c=>`- **${c.name}** ${fmtP(c.market_cap_change_24h)} · mcap ${fmt$(c.market_cap)} · vol ${fmt$(c.volume_24h)}`),
+   "Cooling:",...cold.slice(0,3).map(c=>`- ${c.name} ${fmtP(c.market_cap_change_24h)} · mcap ${fmt$(c.market_cap)}`),
+   "","## Solana gainers (24h, liquid set)",...gain.slice(0,5).map(c=>`- **${c.name} (${c.symbol.toUpperCase()})** ${fmtP(c.price_change_percentage_24h_in_currency)} · 7d ${fmtP(c.price_change_percentage_7d_in_currency)} · mcap ${fmt$(c.market_cap)}`),
+   "","## Solana losers (24h)",...lose.slice(0,5).map(c=>`- **${c.name} (${c.symbol.toUpperCase()})** ${fmtP(c.price_change_percentage_24h_in_currency)} · 7d ${fmtP(c.price_change_percentage_7d_in_currency)} · mcap ${fmt$(c.market_cap)}`),
+   "","## Attention (CoinGecko trending)",...trendSol.slice(0,7).map((c,i)=>`${i+1}. ${c.name} (${c.symbol}) — rank #${c.market_cap_rank??"—"}`),
+   "","## What to watch next week",
+   `- Does breadth hold above 50% or roll over? Median 7d is ${fmtP(med7)} — ${med7>=0?"trend still constructive":"trend still repairing"}.`,
+   `- Rotation leader **${hot[0]?.name}** (${fmtP(hot[0]?.market_cap_change_24h)}): follow-through or one-day spike? Check volume confirmation.`,
+   `- Gainer **${gain[0]?.name}** vs loser **${lose[0]?.name}**: dispersion this wide usually means stock-picking, not beta.`,
+   "","_Sources: CoinGecko /coins/categories, /coins/markets?category=solana-ecosystem, /search/trending, /global._"].filter(Boolean).join("\n");
+  const row=c=>`<tr><td>${esc(c.name)}</td><td class="${cls(c.market_cap_change_24h)}">${fmtP(c.market_cap_change_24h)}</td><td>${fmt$(c.market_cap)}</td><td><div class="bar"><i style="width:${Math.min(100,Math.abs(c.market_cap_change_24h)*4)}%;background:${c.market_cap_change_24h>=0?"var(--acc)":"var(--bad)"}"></i></div></td></tr>`;
+  const crow=c=>`<tr><td><b>${esc(c.symbol.toUpperCase())}</b> ${esc(c.name)}</td><td class="${cls(c.price_change_percentage_24h_in_currency)}">${fmtP(c.price_change_percentage_24h_in_currency)}</td><td class="${cls(c.price_change_percentage_7d_in_currency)}">${fmtP(c.price_change_percentage_7d_in_currency)}</td><td>${fmt$(c.market_cap)}</td><td>${fmt$(c.total_volume)}</td></tr>`;
+  $("#stamp").textContent="Fetched "+t0.toLocaleString();
+  $("#out").innerHTML=`
+  <div class="card"><div class="grid">
+   <div class="stat"><span>Breadth (% green)</span><b>${breadth?.toFixed(0)}%</b></div>
+   <div class="stat"><span>Regime</span><b style="font-size:15px">${regime}</b></div>
+   <div class="stat"><span>Median 24h / 7d</span><b><span class="${cls(med24)}">${fmtP(med24)}</span> / <span class="${cls(med7)}">${fmtP(med7)}</span></b></div>
+   <div class="stat"><span>Tracked volume 24h</span><b>${fmt$(vol)}</b></div>
+   <div class="stat"><span>Solana category mcap</span><b>${solCat?fmt$(solCat.market_cap):"—"}</b></div>
+   <div class="stat"><span>Global mcap 24h</span><b class="${g?cls(g.market_cap_change_percentage_24h_usd):""}">${g?fmtP(g.market_cap_change_percentage_24h_usd):"—"}</b></div>
+  </div><div class="small mut">24h change distribution of ${coins.length} liquid Solana-ecosystem tokens (stablecoins &amp; illiquid filtered out)</div>
+  <canvas id="hist" width="1000" height="160"></canvas></div>
+  <div class="cols">
+   <div class="card"><h3 style="margin-top:0">🔥 Narrative rotation — heating up</h3><table><tr><th>Category</th><th>24h</th><th>Mcap</th><th></th></tr>${hot.map(row).join("")}</table></div>
+   <div class="card"><h3 style="margin-top:0">🧊 Cooling down</h3><table><tr><th>Category</th><th>24h</th><th>Mcap</th><th></th></tr>${cold.map(row).join("")}</table>
+   <h3>Attention — CoinGecko trending</h3><table>${trendSol.slice(0,7).map((c,i)=>`<tr><td>#${i+1}</td><td><b>${esc(c.symbol)}</b> ${esc(c.name)}</td><td class="mut">rank ${c.market_cap_rank??"—"}</td></tr>`).join("")}</table></div>
+   <div class="card"><h3 style="margin-top:0">Solana gainers 24h</h3><table><tr><th>Token</th><th>24h</th><th>7d</th><th>Mcap</th><th>Vol</th></tr>${gain.map(crow).join("")}</table></div>
+   <div class="card"><h3 style="margin-top:0">Solana losers 24h</h3><table><tr><th>Token</th><th>24h</th><th>7d</th><th>Mcap</th><th>Vol</th></tr>${lose.map(crow).join("")}</table></div>
+  </div>
+  <div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">📰 Auto weekly note (Markdown)</h3>
+  <button class="ghost" id="copy">Copy note</button></div><pre id="note">${esc(note)}</pre></div>
+  ${notes.length?`<div class="card"><h3 style="margin-top:0">Data notes</h3><ul>${notes.map(n=>`<li>${esc(n)}</li>`).join("")}</ul></div>`:""}
+  <div class="card small mut">Endpoints: <span class="mono">/coins/categories</span> · <span class="mono">/coins/markets?category=solana-ecosystem</span> · <span class="mono">/search/trending</span> · <span class="mono">/global</span> · fetched ${t0.toISOString()}</div>`;
+  drawHist(coins.map(c=>c.price_change_percentage_24h_in_currency));
+  $("#copy").onclick=async()=>{await navigator.clipboard.writeText(note);$("#copy").textContent="Copied ✓";};
+ }catch(e){$("#out").innerHTML=`<div class="card err"><b>Could not load pulse:</b> ${esc(e.message)}<p class="small mut">No data was faked. Retry in a minute or add a demo key.</p></div>`;}
+ finally{$("#go").disabled=false;}
+}
+function drawHist(vals){const c=$("#hist");if(!c)return;const x=c.getContext("2d"),bins=new Array(21).fill(0);
+ vals.forEach(v=>{const i=Math.max(0,Math.min(20,Math.floor((v+20)/2)));bins[i]++});
+ const max=Math.max(...bins,1),W=c.width,H=c.height,bw=W/21;x.clearRect(0,0,W,H);
+ bins.forEach((n,i)=>{const h=n/max*(H-30);x.fillStyle=i<10?"#ff5470":i===10?"#ffb020":"#14f195";x.fillRect(i*bw+2,H-20-h,bw-4,h);});
+ x.fillStyle="#93a4c4";x.font="12px system-ui";x.fillText("-20%",4,H-4);x.fillText("0%",W/2-8,H-4);x.fillText("+20%+",W-44,H-4);}
+$("#go").onclick=load;$("#cgkey").value=localStorage.getItem("snp_key")||"";
+$("#save").onclick=()=>{const k=$("#cgkey").value.trim();k?localStorage.setItem("snp_key",k):localStorage.removeItem("snp_key");$("#save").textContent="Saved ✓";};
+load();
+</script></body></html>
